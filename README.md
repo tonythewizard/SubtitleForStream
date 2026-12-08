@@ -1,134 +1,151 @@
-# SubtitleForStream
+<p align="center">
+  <img src="assets/SubtitleForStream-Mark.svg" alt="SubtitleForStream logo" width="116" />
+</p>
 
-**Live captions for streamers and OBS on Windows.** SubtitleForStream listens to microphones and selected Windows applications, transcribes speech locally with Whisper, and serves a transparent browser overlay for OBS. It can label each audio source separately, so viewers can tell the host microphone from a guest microphone or Discord.
+<h1 align="center">SubtitleForStream — v0.1.1</h1>
 
-![SubtitleForStream Sources tab with a sample caption, two microphones and a Discord source](docs/screenshots/sources.png)
+<p align="center">
+  <strong>Live OBS Captions from Microphones &amp; Windows Apps — Local Whisper Transcription on Windows 11 x64.</strong>
+</p>
 
-- [Get started](#get-started)
-- [Capture and transcription](#capture-and-transcription)
-- [SmartText and overlay styles](#smarttext-and-overlay-styles)
-- [Set up OBS](#set-up-obs)
-- [Settings, tray and updates](#settings-tray-and-updates)
-- [Compatibility](#compatibility)
-- [Build and test](#build-and-test)
-- [Privacy and license](#privacy-and-license)
+<p align="center">
+  <a href="https://github.com/tonythewizard/SubtitleForStream/releases/latest"><img src="https://img.shields.io/github/v/release/tonythewizard/SubtitleForStream?color=orange" alt="Latest Release" /></a>
+  <a href="https://github.com/tonythewizard/SubtitleForStream/actions/workflows/windows-installer.yml"><img src="https://github.com/tonythewizard/SubtitleForStream/actions/workflows/windows-installer.yml/badge.svg" alt="Windows Installer CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue.svg" alt="GPL-3.0-only License" /></a>
+  <img src="https://img.shields.io/badge/Python%203.12-PySide6-00599C.svg" alt="Python 3.12 and PySide6" />
+  <img src="https://img.shields.io/badge/platform-Windows%2011%20x64-2ea44f.svg" alt="Windows 11 x64" />
+  <img src="https://img.shields.io/badge/ASR-Local%20Whisper-informational.svg" alt="Local Whisper Transcription" />
+  <img src="https://img.shields.io/badge/OBS-Browser%20Source-6441a5.svg" alt="OBS Browser Source" />
+</p>
 
-## Get started
+<p align="center">
+  <img src="docs/screenshots/sources.png" alt="SubtitleForStream caption monitor with two microphone sources and Discord" width="920" />
+</p>
 
-**Target platform:** Windows 11 x64. OBS Studio is needed for the on-stream overlay, but you can test the caption monitor without OBS. Internet access is needed to get missing models and check for updates. A model already on disk can be loaded offline.
+---
 
-Download `SubtitleForStream-Setup-<version>-x64.exe` from [GitHub Releases](https://github.com/tonythewizard/SubtitleForStream/releases). The setup installs the app for the current Windows user and creates a Start menu entry. The Desktop shortcut is selected by default. **v0.1.0 is the first public release.** Earlier local `0.2.0` test installers were internal builds. The updater does not offer a downgrade from them. You can also run the source with the steps in [Build and test](#build-and-test).
+### Why SubtitleForStream?
 
-1. Open SubtitleForStream. Auto-start is enabled by default. The app shows when Whisper is preparing, downloading, or repairing the model. Audio capture starts once the model is ready.
-2. Open **Sources**, select your microphone and enable the inputs you want to caption. Use **Add microphone** or **Add Windows app** for additional inputs.
-3. Speak and check the caption monitor. The waveform responds to input level and pulses while Whisper is processing.
-4. Add the browser overlay to OBS. Keep SubtitleForStream running while you stream. You can hide the window in the system tray.
+**SubtitleForStream** turns selected Windows audio sources into independently labeled captions for an OBS scene. A **Python / PySide6** desktop app manages capture and inference, and a **loopback HTTP server** delivers caption state and styling to the OBS Browser Source. Once the selected model is available locally, transcription can run offline.
 
-## Capture and transcription
+#### 1. Per-Source Capture & Live Scheduling
 
-### Audio sources
+- **Microphones and Windows process audio.** Add microphones through `sounddevice` or select application audio through `proc-tap`. Each source has its own enable switch, name, and color. A Discord process source represents the call's mixed audio.
+- **Streaming resampling.** Capture is normalized to 16 kHz for Whisper. The resampler preserves filter continuity across capture blocks.
+- **Provisional and final captions.** Live mode can queue provisional updates at roughly 500 ms intervals when enough speech is available, then finalize after a pause. The bounded queue prioritizes finals and rotates among sources. Stale clips are dropped, and the session controller rejects late captions and revisions after stop.
 
-Each source has its own enable switch, display name and colour. Add multiple microphones or select an application process such as Discord or Chrome. Applications are captured through Windows process audio. A single Discord source represents its mixed audio; it does not identify individual people in the call. Available devices and process capture behaviour can vary by Windows configuration and application.
+#### 2. Local Whisper Backends & SmartText
 
-### Whisper and optional Qwen
+- **CPU INT8 by default.** **Automatic** uses faster-whisper on CPU. Compatible NVIDIA systems can select CUDA, and a separately prepared whisper.cpp runtime provides Vulkan inference. **Transcription → Active backend** shows the device and model actually in use, including CPU fallback. See the [compatibility matrix](COMPATIBILITY.md).
+- **Model and language controls.** Choose `tiny`, `base`, `small`, or `medium` and use automatic detection in the original spoken language or select Italian, English, Spanish, French, or German. The activation threshold and unwanted subtitle-credit filter are configurable. The faster-whisper VAD setting applies to the CPU and CUDA paths.
+- **Caption filters and optional proofreading.** SmartText handles punctuation, capitalization, text effects, and dictionary-based censorship with custom entries and preset exceptions. Optional Qwen3-0.6B proofreading can revise a visible final caption and yields between tokens when Whisper needs the decoder. Invalid revisions leave the Whisper caption visible.
 
-![Transcription settings showing Whisper model, live mode, active backend and automatic language detection](docs/screenshots/transcription.png)
+#### 3. OBS Overlay & Desktop Operation
 
-- **Transcription → Transcription language → Automatic · original language** detects the spoken language and keeps the transcript in that language. Choose Italian, English, Spanish, French or German manually to tell Whisper which spoken language to expect.
-- **Whisper only** is the default. Choose `tiny`, `base`, `small` or `medium`. Start with `tiny` on CPU, then compare quality and latency with a larger model.
-- **Whisper with Qwen proofreading** adds an optional second pass using Qwen3-0.6B. Whisper supplies the first caption and Qwen can revise it while it is still visible. Qwen requires Whisper for audio and can download an additional GGUF model of about 0.5 GB.
-- **Live mode** produces provisional updates at roughly 500 ms intervals when there is enough audio, then confirms the caption after a pause. It keeps context across windows, prioritises final results, and discards stale captions. The interval is not a guarantee of microphone-to-overlay latency.
-- The activation threshold, voice activity detection (VAD), and filter for known unwanted subtitle credits are configurable. The faster-whisper VAD setting does not apply to the whisper.cpp Vulkan backend.
+- **Local Browser Source.** The overlay serves versioned caption snapshots and waits for changes between updates. Choose **Gaming**, **Classic**, **Neon**, or **Minimal**, then adjust typography, outline, background transparency, caption duration, and positioning.
+- **Tray controls and diagnostics.** Start or stop transcription, copy the overlay URL, clear captions, or open diagnostics from the notification area. The interface follows the system language by default and supports English, Italian, Spanish, French, and German.
+- **Local processing and verified updates.** The app keeps caption history in the session and stores preferences and model files under local app data. Model downloads and update checks use the network. The updater checks stable GitHub Releases and verifies the installer against GitHub's SHA-256 asset digest before opening it with user approval.
 
-## SmartText and overlay styles
+---
 
-### SmartText
+### Screenshots
 
-![SmartText settings with censorship modes, preset list, custom words and exceptions](docs/screenshots/smarttext.png)
+| Transcription | SmartText |
+| :---: | :---: |
+| <img src="docs/screenshots/transcription.png" alt="Whisper model, live mode, and backend settings" width="460" /> | <img src="docs/screenshots/smarttext.png" alt="SmartText censorship presets, custom words, and exceptions" width="460" /> |
+| *Select the model and language, then check the active backend.* | *Preview censorship modes, custom words, and preset exceptions.* |
+| **Overlay Styles** | **OBS &amp; Logs** |
+| <img src="docs/screenshots/styles.png" alt="Overlay style controls with a live caption preview" width="460" /> | <img src="docs/screenshots/obs.png" alt="OBS Browser Source URL, WebSocket controls, and diagnostics" width="460" /> |
+| *Tune caption appearance and positioning in the preview.* | *Copy the overlay URL or add it to the active scene via WebSocket.* |
+| **Settings** | **System Tray** |
+| <img src="docs/screenshots/settings.png" alt="Interface language, auto-start, and update settings" width="460" /> | <img src="docs/screenshots/tray.png" alt="Windows notification-area menu with capture and overlay controls" width="226" /> |
+| *Set the interface language, auto-start behavior, and update checks.* | *Control transcription and access the overlay from the notification area.* |
 
-SmartText can add punctuation and capitalisation, apply effects based on caption text, and censor words or phrases **in the captions**. Select masking, softer wording, a replacement label, or no censoring. The language presets cover Italian, English, Spanish, French and German and include a shared multilingual list of divine names and titles. The Italian preset also includes common blasphemous expressions. In automatic language mode, the relevant preset follows the detected speech language.
+---
 
-Use **Show list** to inspect the preset, **Words to mask** to add comma-separated entries, and **Preset exceptions** to exclude exact entries. A word and a phrase containing that word are separate entries. The built-in test box previews the filters without a microphone. Dictionary coverage is finite and can produce false positives; test your own material before going live.
+### Architecture & Core Components
 
-### Styles
+```text
+[Microphones / Windows app processes]
+                  |
+                  v
+[Capture threads + streaming resampler]
+                  |
+                  v
+[Bounded per-source clip scheduling]
+                  |
+                  v
+[Whisper ASR: faster-whisper / whisper.cpp Vulkan]
+                  |
+                  v
+[SmartText filters] ---> [Session caption state] ---> [Desktop caption monitor]
+         |                         ^    |
+         +-> [Optional Qwen] ------+    +-> [Loopback HTTP] --> [OBS Browser Source]
+                  revision
+```
 
-![Overlay style editor with controls on the left and a caption preview on the right](docs/screenshots/styles.png)
+| Component | Path | Purpose |
+| :--- | :--- | :--- |
+| **Desktop App** | [`launch.py`](launch.py), [`app/main.py`](app/main.py) | PySide6 entry point, source and style editors, tray controls, diagnostics, and OBS WebSocket integration. |
+| **Audio Capture & Scheduling** | [`app/audio.py`](app/audio.py), [`app/resampler.py`](app/resampler.py) | Microphone and process capture, streaming resampling, speech windows, and final-first clip scheduling. |
+| **Inference** | [`app/engine.py`](app/engine.py), [`app/vulkan.py`](app/vulkan.py) | Whisper model loading, CPU and CUDA decoding, local whisper.cpp server integration, and optional Qwen revisions. |
+| **Session Lifecycle & State** | [`app/controller.py`](app/controller.py), [`app/state.py`](app/state.py) | Coordinates worker shutdown and restart, guards writes by session, and maintains live caption state. |
+| **Text Processing** | [`app/hallucinations.py`](app/hallucinations.py), [`app/smarttext.py`](app/smarttext.py), [`app/censor_presets/`](app/censor_presets/) | ASR cleanup, punctuation and capitalization, and multilingual censorship dictionaries. |
+| **Browser Overlay** | [`app/overlay.py`](app/overlay.py), [`app/overlay.html`](app/overlay.html) | Loopback HTTP server, change-aware caption snapshots, and browser rendering. |
+| **Preferences & Updates** | [`app/settings.py`](app/settings.py), [`app/updates.py`](app/updates.py), [`UPDATE_REPOSITORY`](UPDATE_REPOSITORY) | JSON preferences, model paths, release discovery, and installer digest verification. |
+| **Windows Packaging** | [`build_windows.ps1`](build_windows.ps1), [`SubtitleForStream.iss`](SubtitleForStream.iss), [`windows-installer.yml`](.github/workflows/windows-installer.yml) | PyInstaller app bundle, Inno Setup installer, and CI tests, installer smoke test, and release publishing. |
 
-Choose **Gaming**, **Classic**, **Neon**, or **Minimal**. Adjust the font, text size and colour, outline, background colour and opacity, caption duration, vertical offset and simultaneous voices. **Transparent background** removes the caption panel background. The in-app preview is a guide; check the final rendering in OBS.
+---
 
-## Set up OBS
+### Quick Start & Installation
 
-![OBS and logs tab showing the browser source URL, WebSocket controls and diagnostics](docs/screenshots/obs.png)
+#### 1. Prebuilt Windows Installer
 
-**Manual setup:** Add a **Browser** source in OBS, set its dimensions to **1920 × 1080**, and paste the URL shown in **OBS and logs**. The default is `http://127.0.0.1:8765/overlay`. **Open overlay in browser** lets you test it before adding it to your scene.
+1. Download `SubtitleForStream-Setup-0.1.1-x64.exe` from the [latest GitHub Release](https://github.com/tonythewizard/SubtitleForStream/releases/latest). The release includes a SHA-256 checksum for the unsigned installer.
+2. Run the installer and open **SubtitleForStream** from the Start menu. It installs for the current Windows user. The standard build downloads missing models on first use.
+3. In **Sources**, enable your microphone or add a Windows app. Speak and check the caption monitor. Transcription starts automatically by default once the model is ready.
 
-**WebSocket setup:** Enable the local WebSocket server in OBS under **Tools → WebSocket Server Settings**. In SubtitleForStream, enter the WebSocket password if required and choose **Add overlay to the active OBS scene**. The password is not saved. The diagnostic panel shows backend and capture errors. **Clear overlay** removes the captions currently displayed.
+The installer targets **Windows 11 x64**. Start with **Automatic** and `tiny` for CPU inference. CUDA requires compatible CUDA/cuDNN runtime files. Vulkan requires a whisper.cpp server and GGML model. See the [v0.1.1 release notes](docs/releases/v0.1.1.md).
 
-## Settings, tray and updates
+#### 2. Add the OBS Browser Source
 
-![Settings tab showing interface language, auto-start and GitHub update controls](docs/screenshots/settings.png)
+1. In SubtitleForStream, open **OBS and logs** and copy the overlay URL. The default is `http://127.0.0.1:8765/overlay`.
+2. In OBS Studio, add a **Browser** source, paste the URL, and set its dimensions to **1920 × 1080**.
+3. Keep SubtitleForStream running while the scene is active. Use **Open overlay in browser** to preview captions or **Clear overlay** to remove captions currently displayed.
 
-- **Interface language** follows the Windows display language by default. Italian, English, Spanish, French and German are available, with English as the fallback. Changing the interface language restarts the app and leaves the transcription language unchanged.
-- **Start transcription when I open the app** controls capture auto-start. You can start or stop transcription from the main window or tray menu.
-- **Updates** checks stable [GitHub Releases](https://github.com/tonythewizard/SubtitleForStream/releases) at startup or on demand. The app asks **Yes** or **No** before downloading and opening a newer installer, verifies it against GitHub’s SHA-256 asset digest, and opens the release page instead if it cannot verify an installer. Choose **No** to defer the prompt. You can check again manually.
+For automatic scene setup, enable the OBS WebSocket server under **Tools → WebSocket Server Settings**, then enter the password in **OBS and logs** if required. Select **Add overlay to the active OBS scene**. The app keeps the password in memory.
 
-![Windows notification-area menu with start, stop, overlay, diagnostics and quit controls](docs/screenshots/tray.png)
+#### 3. Run & Build from Source
 
-Right-click the tray icon to open SubtitleForStream, start or stop transcription, open or copy the overlay URL, clear captions, open diagnostics, or quit. **Hide to tray when closing** is optional. If Windows puts the icon in its overflow area, use the arrow beside the clock.
-
-## Compatibility
-
-| Backend | Current behaviour |
-| --- | --- |
-| **CPU INT8** | The default in **Automatic**. The same installer payload has opened, fetched `tiny`, and reopened offline in a fresh data profile on the development PC. Full microphone-to-OBS testing on a clean Windows machine is pending. |
-| **NVIDIA CUDA** | An explicit option for a compatible NVIDIA GPU. The current test installer requires additional CUDA/cuDNN runtime files for GPU inference. CUDA has been verified on an RTX 3070 Ti. |
-| **Vulkan** | An explicit option via whisper.cpp and a GGML model. The RX 570 has completed test inference. The current installer does not include the Vulkan server or model. |
-
-**Transcription → Active backend** shows the device and model actually in use, including a fallback to CPU. A GPU appearing in the selector does not prove its runtime is ready. Latency depends on hardware, source count, model and competing workloads. See the [compatibility plan and test matrix](COMPATIBILITY.md) and the [release roadmap](ROADMAP.md).
-
-## Build and test
-
-### Run from source
-
-Install **Python 3.12 x64** with the Windows Python Launcher (`py`). From the project directory, review and run the setup script:
+Install **Python 3.12 x64** with the Windows Python Launcher (`py`). From the repository root, run the [setup script](setup_windows.ps1) and launch the app.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\setup_windows.ps1
 .\run_windows.bat
 ```
 
-### Build a Windows installer
-
-Use the same setup above on Windows and install **Inno Setup 6**. Build the app, then the setup:
+For an installer build, install **Inno Setup 6**, then run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build_windows.ps1
 powershell -ExecutionPolicy Bypass -File .\build_installer.ps1
 ```
 
-The app build is in `dist\SubtitleForStream\` and the setup is in `installer\`. The standard build uses model downloads on demand. `build_windows_full.ps1` prepares bundled Whisper `tiny` and `base` models and the optional Qwen model before building the application. It does not bundle GPU runtimes automatically.
+PyInstaller writes the app to `dist\SubtitleForStream\` and Inno Setup writes the installer to `installer\`. The [model-bundling build](build_windows_full.ps1) preloads Whisper `tiny` and `base` and the Qwen model. Qwen inference also requires the optional `llama-cpp-python` runtime.
 
-For a development Vulkan setup, install the C++ tools for **Visual Studio 2022** and the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows), then run:
+#### 4. Configuration & Developer Tools
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\setup_vulkan.ps1 -Model medium
-```
+| Setting or Tool | Usage |
+| :--- | :--- |
+| **Preferences** | The app saves source, model, language, overlay, and update preferences in `%LOCALAPPDATA%\SubtitleForStream\config.json`. If the current data directory is absent, it reuses an existing `StreamCaptionsAI` directory. |
+| **Local ports** | `obs_port` defaults to `8765` for the overlay. `obs_ws_port` defaults to `4455` for the OBS WebSocket connection. |
+| **Vulkan setup** | With Visual Studio 2022 C++ tools and the Vulkan SDK installed, run `powershell -ExecutionPolicy Bypass -File .\setup_vulkan.ps1 -Model medium`. The [script](setup_vulkan.ps1) supports `-Check` and `-GpuIndex <index>`. Set `SUBTITLEFORSTREAM_VULKAN_DIR` to use an existing server and model directory. |
+| **Live Whisper launch** | Run `.\.venv\Scripts\python.exe launch.py --whisper-live` to start with Whisper `medium`, Whisper-only processing, and live mode enabled. |
+| **Two-source replay** | Run `.\.venv\Scripts\python.exe -m tools.replay --help` for the [developer replay tool](tools/replay.py), which accepts two WAV inputs and `--model` and `--device` options. |
+| **Tests** | Install pytest with `.\.venv\Scripts\python.exe -m pip install pytest`, then run `.\.venv\Scripts\python.exe -m pytest -q`. See [`tests/`](tests/) for coverage of scheduling, filtering, resampling, overlay state, and update verification. |
 
-Use `-Check` to verify prerequisites or `-GpuIndex <index>` to select a device. `vulkaninfo --summary` can list the Vulkan indices. The script prepares the server and model in `whisper-vulkan\` by default. Existing runtime files can be used via `SUBTITLEFORSTREAM_VULKAN_DIR`.
+---
 
-### Tests and release assets
+### License
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install pytest
-.\.venv\Scripts\python.exe -m pytest -q
-```
-
-Tests cover filtering, caption state, local overlay HTTP, model caching and recovery, backend selection, and update verification. Hardware and clean-machine checks are separate. The [Windows installer workflow](.github/workflows/windows-installer.yml) tests and builds on GitHub-hosted Windows. It publishes stable version tags with the installer, SHA-256 checksum, and build dependency inventory. The tag must match `VERSION`, and its release notes must be present under `docs/releases/`. The default update feed is set in `UPDATE_REPOSITORY`. Review third-party redistribution terms before publishing additional runtimes or model bundles.
-
-## Privacy and license
-
-Transcription runs on the PC. The OBS overlay and the optional whisper.cpp server bind to loopback. Caption text is visible in the app’s session log and overlay, and the app does not save recordings or caption history to disk. Preferences and model files are stored under the user’s local app data. Model downloads and optional update checks contact their respective hosting services.
-
-SubtitleForStream’s source code is licensed under the **GNU General Public License v3.0 only (GPL-3.0-only)**. See [LICENSE](LICENSE) for the full terms. Third-party packages, runtimes and models retain their own licenses.
-
-SubtitleForStream is an independent project and is not affiliated with Twitch or OBS. Screenshots use demonstration sources and captions.
+**SubtitleForStream** is licensed under the **GNU General Public License, Version 3 (GPL-3.0-only)**. See [`LICENSE`](LICENSE) for the full terms. Third-party packages, runtimes, and models retain their respective licenses.
